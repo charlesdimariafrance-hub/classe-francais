@@ -27,7 +27,10 @@ header h1{font:700 19px var(--display);margin:0;letter-spacing:-.01em}header h1 
 aside{width:300px;flex-shrink:0;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:14px 14px 40px}
 .sec{margin-bottom:18px}.sec h2{font:700 15px/1.3 var(--display);margin:0 0 2px;display:flex;gap:7px;align-items:baseline}
 .tag{font:700 10px var(--body);letter-spacing:.08em;text-transform:uppercase;color:#fff;padding:2px 6px;border-radius:4px;flex-shrink:0}
-.tag.mae{background:var(--mae)}.tag.cos{background:var(--cos)}
+.tag.mae{background:var(--mae)}.tag.cos{background:var(--cos)}.tag.doc{background:var(--accent)}
+.prog{height:6px;background:var(--soft);border-radius:4px;overflow:hidden;margin:8px 0}.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+button.danger{color:#b42318;border-color:#e7b4ad}
+.sec .dm{float:right;border:0;background:transparent;padding:0 4px;color:var(--muted)}
 .sec p{margin:0 0 8px;font-size:12px;color:var(--muted)}
 .mos{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
 .th{position:relative;padding:0;border:2px solid transparent;border-radius:4px;background:var(--paper);overflow:hidden;aspect-ratio:3/4.2}
@@ -189,7 +192,13 @@ const SECTIONS=[
 ];
 const pid=(b,n)=>b+String(Math.floor(n)).padStart(2,'0')+(Number.isInteger(n)?'':'b');
 const pn=n=>Number.isInteger(n)?String(n):Math.floor(n)+' bis';
-const SEQ=[];SECTIONS.forEach(s=>s.pages.forEach(n=>SEQ.push({id:pid(s.book,n),n,s})));
+SECTIONS.forEach(s=>s.base=1);
+const SEQ=[];function buildSeq(){const id=SEQ[S?.i]?.id;SEQ.length=0;SECTIONS.forEach(s=>s.pages.forEach(n=>SEQ.push({id:pid(s.book,n),n,s})));if(typeof S!=='undefined'){const i=SEQ.findIndex(x=>x.id===id);S.i=i>=0?i:Math.max(0,Math.min(S.i,SEQ.length-1))}}
+SECTIONS.forEach(s=>s.pages.forEach(n=>SEQ.push({id:pid(s.book,n),n,s})));
+/* Documents ajoutés par le professeur (« + PDF ») : rangés après les dossiers, avant les annexes */
+const tagOf=s=>{const g=s.base?s.book:s.grp;return g==='mae'?['mae','MAE 2']:g==='cos'?['cos','Cosmo 3']:['doc','Doc']};
+function applyDocs(){for(let i=SECTIONS.length-1;i>=0;i--)if(!SECTIONS[i].base)SECTIONS.splice(i,1);const at=SECTIONS.findIndex(x=>x.annex);
+  const add=(S.docs||[]).filter(d=>!d.prof||S.teacher).map(d=>({...d,book:d.key,pages:Array.from({length:d.n},(_,i)=>i+1),marks:d.marks||{1:'Début'}}));SECTIONS.splice(at<0?SECTIONS.length:at,0,...add);buildSeq()}
 const S={i:0,view:'livre',tool:'read',color:'#ffd400',teacher:false,asStudent:false,ann:{},copies:[],guides:{},gann:{},K:null,T:null,meta:null};
 const COLORS=['#ffd400','#7ee07a','#7cc4ff','#ff8fb1','#d8432f'];
 const $=s=>document.querySelector(s);
@@ -220,7 +229,8 @@ const URLS=new Map();
    depuis ce PDF à la taille exacte de l'écran, et redessinée quand on zoome (comme dans Lettres). Sinon : image habituelle. */
 function bookSrc(c){const P=(S.pdfs||{})[c.s.book];return P&&Number.isInteger(c.n)&&c.n+(P.o||0)>=1&&c.n+(P.o||0)<=P.n?`pdf:${c.s.book}:${c.n+(P.o||0)}:${c.id}`:`c/${c.id}.bin`}
 const PDFS=new Map();
-function pdfDoc(book){if(!PDFS.has(book))PDFS.set(book,(async()=>{const b=await loadBin('f/'+book+'.bin');const lib=await loadPdfJs();return lib.getDocument({data:new Uint8Array(b)}).promise})().catch(e=>{PDFS.delete(book);throw e}));return PDFS.get(book)}
+const pre=key=>(S.docs||[]).find(d=>d.key===key)?.prof?'t/':'';
+function pdfDoc(book){if(!PDFS.has(book))PDFS.set(book,(async()=>{const b=await loadBin(pre(book)+'f/'+book+'.bin');const lib=await loadPdfJs();return lib.getDocument({data:new Uint8Array(b)}).promise})().catch(e=>{PDFS.delete(book);throw e}));return PDFS.get(book)}
 function wantW(){const m=$('#main'),base=Math.min(880,(m&&m.clientWidth?m.clientWidth:innerWidth)-12),vv=(window.visualViewport&&visualViewport.scale)||1;return Math.max(400,Math.min(6000,Math.round(base*S.zoom*vv*(devicePixelRatio||1))))}
 async function renderPdfPage(book,n,w){const doc=await pdfDoc(book);const pg=await doc.getPage(n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>36e6)sc=Math.sqrt(36e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
   const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
@@ -254,7 +264,7 @@ function scheduleSave(which){DIRTY.add(which);status('Enregistrement…');clearT
 function flush(){flushing=flushing.then(async()=>{
   const todo=[...DIRTY];DIRTY.clear();
   try{for(const w of todo){
-    if(w==='d')await putFile('d/state.bin',await enc(S.K,new TextEncoder().encode(JSON.stringify({ann:S.ann,copies:S.copies,pdfs:S.pdfs||{}}))),'Annotations et devoirs');
+    if(w==='d')await putFile('d/state.bin',await enc(S.K,new TextEncoder().encode(JSON.stringify({ann:S.ann,copies:S.copies,pdfs:S.pdfs||{},docs:S.docs||[]}))),'Annotations et devoirs');
     else await putFile('t/state.bin',await enc(S.T,new TextEncoder().encode(JSON.stringify({guides:S.guides,gann:S.gann}))),'Préparation');
   }status('Enregistré ✓')}
   catch(e){todo.forEach(w=>DIRTY.add(w));status('Non enregistré');if(e?.code==='token')askToken(()=>flush());else toast('L’enregistrement a échoué. Vérifie ta connexion, je réessaierai à la prochaine modification.')}
@@ -317,15 +327,15 @@ function renderSide(){
   const xs=h('button','closeSide','✕ Fermer le sommaire');xs.onclick=()=>menu(false);a.append(xs);
   for(const s of SECTIONS){
     const box=h(s.annex?'details':'section','sec');
-    const head=`<span class="tag ${s.book}">${s.book==='mae'?'MAE 2':'Cosmo 3'}</span>${esc(s.title)}`;
+    const[tc,tt]=tagOf(s);const head=`<span class="tag ${tc}">${tt}</span>${esc(s.title)}`;
     if(s.annex){box.append(h('summary','',head));if(cur().s===s)box.open=true}
-    else{box.append(h('h2','',head));const n=S.copies.filter(c=>c.dossier===s.key).length;box.append(h('p','',`${s.bt} · ${s.pages.length} pages${n?` · ${n} devoir${n>1?'s':''}`:''}`))}
+    else{const h2=h('h2','',head);if(!s.base&&edit()){const m=h('button','dm','⋯');m.title='Renommer ou supprimer';m.onclick=()=>docMenu(s);h2.append(m)}box.append(h2);const n=S.copies.filter(c=>c.dossier===s.key).length;box.append(h('p','',`${s.prof?'🔒 Réservé au professeur · ':''}${s.bt} · ${s.pages.length} pages${n?` · ${n} devoir${n>1?'s':''}`:''}`))}
     const g=h('div','mos');
     for(const n of s.pages){
       const id=pid(s.book,n),b=h('button','th'+(cur().id===id?' cur':''));
       const rem=(S.ann[id]||[]).filter(hasContent).length;
       b.title=(s.marks[n]||markFor(s,n))+' · page '+pn(n);
-      b.innerHTML=`<img data-b="c/${id}t.bin" alt="">${s.marks[n]?`<span class="lab">${esc(s.marks[n])}</span>`:''}${rem?`<i class="dot">${rem}</i>`:(S.ann[id]||[]).length?'<i class="dot"></i>':''}${(()=>{const k=S.copies.filter(x=>x.page===id).length;return k?`<i class="cd" title="Devoir corrigé">✎${k>1?k:''}</i>`:''})()}`;
+      b.innerHTML=`<img data-b="${s.prof?'t/':''}c/${id}t.bin" alt="">${s.marks[n]?`<span class="lab">${esc(s.marks[n])}</span>`:''}${rem?`<i class="dot">${rem}</i>`:(S.ann[id]||[]).length?'<i class="dot"></i>':''}${(()=>{const k=S.copies.filter(x=>x.page===id).length;return k?`<i class="cd" title="Devoir corrigé">✎${k>1?k:''}</i>`:''})()}`;
       b.onclick=()=>{menu(false);S.view='livre';go(SEQ.findIndex(x=>x.id===id))};
       g.append(b)
     }
@@ -341,6 +351,7 @@ function renderTabs(){
   add('livre','Le cours');add('copies','Mes devoirs corrigés');
   if(edit())add('prof','Préparation');
   if(S.teacher){const b=h('button','',S.asStudent?'Revenir en mode prof':'Voir comme un élève');b.onclick=()=>{S.asStudent=!S.asStudent;S.tool='read';if(S.asStudent&&S.view==='prof')S.view='livre';render()};t.append(b);
+    if(edit()){const a=h('button','','+ PDF');a.onclick=addPdf;t.append(a)}
     const c=h('button','','Code & réglages');c.onclick=settings;t.append(c)}
   const q=h('button','','Quitter');q.onclick=()=>{LS.del('cf_s');LS.del('cf_t');location.hash='';location.reload()};t.append(q)
 }
@@ -441,7 +452,7 @@ function linkForm(it,onSave,onDelete){
   let kind=it.kind||'page';
   modal(b=>{
     const paint=()=>{
-      const opts=SECTIONS.map(s=>`<optgroup label="${esc((s.book==='mae'?'MAE 2':'Cosmo 3')+' · '+s.title)}">`+s.pages.map(n=>{const id=pid(s.book,n);return `<option value="${id}"${id===it.page?' selected':''}>${esc(markFor(s,n))} · p. ${pn(n)}</option>`}).join('')+'</optgroup>').join('');
+      const opts=SECTIONS.map(s=>`<optgroup label="${esc(tagOf(s)[1]+' · '+s.title)}">`+s.pages.map(n=>{const id=pid(s.book,n);return `<option value="${id}"${id===it.page?' selected':''}>${esc(markFor(s,n))} · p. ${pn(n)}</option>`}).join('')+'</optgroup>').join('');
       b.innerHTML=`<h3>${onDelete?'Modifier le lien':'Nouveau lien'}</h3>
         <div class="seg"><button id="kp" class="${kind==='page'?'on':''}">📖 Une page du livre</button><button id="kw" class="${kind==='web'?'on':''}">🔗 Internet (site, audio, vidéo)</button></div>
         ${kind==='page'?`<label>Page à ouvrir<select id="lp">${opts}</select></label>`:`<label>Adresse (YouTube, site, fichier audio ou vidéo)<input id="lu" placeholder="https://…" value="${esc(it.url||'')}"></label><p class="hint">Une vidéo YouTube s’ouvre directement dans le site. Les autres liens s’ouvrent dans un nouvel onglet.</p>`}
@@ -626,7 +637,7 @@ function renderLivre(m){
 function curDossier(){const s=cur().s;return s.annex?SECTIONS[0]:s}
 function dossierPicker(){
   const s=curDossier();const sel=h('select');sel.id='dsel';sel.setAttribute('aria-label','Dossier');
-  SECTIONS.filter(x=>!x.annex).forEach(x=>{const o=h('option','',`${x.book==='mae'?'MAE':'Cosmo'} · ${esc(x.title)}`);o.value=x.key;if(x===s)o.selected=true;sel.append(o)});
+  SECTIONS.filter(x=>!x.annex).forEach(x=>{const o=h('option','',`${tagOf(x)[1]} · ${esc(x.title)}`);o.value=x.key;if(x===s)o.selected=true;sel.append(o)});
   sel.onchange=()=>{const x=SECTIONS.find(y=>y.key===sel.value);S.i=SEQ.findIndex(q=>q.s===x);render()};return sel
 }
 
@@ -731,7 +742,7 @@ async function settings(){
 }
 
 /* Envoi du PDF original d'un livre (professeur) */
-const BOOKS=[...new Map(SECTIONS.map(s=>[s.book,s.bt])).entries()];
+const BOOKS=[...new Map(SECTIONS.filter(s=>s.base).map(s=>[s.book,s.bt])).entries()];
 function bookPdfUI(box){box.innerHTML='';for(const[book,bt]of BOOKS){const P=(S.pdfs||{})[book];const row=h('div','row l');row.style.alignItems='center';
   const lab=h('span','',`<b>${esc(bt)}</b> : ${P?'pages nettes ✓':'images actuelles'}`);const inp=h('input');inp.type='file';inp.accept='application/pdf,.pdf';inp.hidden=true;
   const bt2=h('button','',P?'Remplacer le PDF':'Choisir le PDF');bt2.onclick=()=>inp.click();inp.onchange=()=>inp.files[0]&&sendBookPdf(book,inp.files[0],lab,bt2).then(ok=>ok&&bookPdfUI(box));row.append(lab,bt2,inp);box.append(row)}}
@@ -750,6 +761,36 @@ async function sendBookPdf(book,f,lab,btn){
     PDFS.delete(book);(S.pdfs??={})[book]={o:best.o,n:N};scheduleSave('d');await flushing;say('pages nettes ✓');toast('PDF envoyé : les pages seront nettes dans une à deux minutes.');render();return true
   }catch(e){console.error(e);btn.disabled=false;say('échec');if(e?.code==='token')askToken();else toast(e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
 }
+/* « + PDF » : ajouter un document complet (pages nettes, dessinées depuis le PDF) */
+const GRPS=[['mae','Mon alter ego 2'],['cos','Cosmopolite 3'],['doc','Autres documents']];
+function addPdf(){if(!LS.get('cf_tok'))return askToken(()=>addPdf());
+  modal(b=>{b.innerHTML=`<h3>Ajouter un PDF</h3><label>Fichier PDF<input id="pf" type="file" accept="application/pdf,.pdf"></label><label>Titre du document<input id="pt" placeholder="Ex. : Dossier 5 · Exercices"></label>
+    <label>Ranger avec<select id="pg">${GRPS.map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label><label><input type="checkbox" id="pp" style="width:auto"> Réservé au professeur (les élèves ne le voient pas)</label>
+    <p class="hint">Le site garde le vrai PDF, chiffré : les pages restent aussi nettes que dans ton lecteur PDF, même en zoomant. Le document apparaît dans la colonne de gauche, après les dossiers.</p><div class="prog" hidden><i></i></div>`;
+    b.querySelector('#pf').onchange=e=>{const f=e.target.files[0];if(f&&!b.querySelector('#pt').value)b.querySelector('#pt').value=f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' ')};
+    const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Importer');c.onclick=close;
+    ok.onclick=async()=>{const f=b.querySelector('#pf').files[0];if(!f)return toast('Choisis un fichier PDF.');const title=b.querySelector('#pt').value.trim()||f.name.replace(/\.pdf$/i,'');
+      if(f.size>90*1048576)return toast('PDF trop lourd (90 Mo maximum) : coupe-le en deux.');const grp=b.querySelector('#pg').value,prof=b.querySelector('#pp').checked;
+      ok.disabled=c.disabled=true;const pr=b.querySelector('.prog');pr.hidden=false;const key=(prof?'p':'u')+Date.now().toString(36);const P=prof?'t/':'',K=prof?S.T:S.K;const files=[];
+      try{const bytes=await f.arrayBuffer();const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(bytes.slice(0))}).promise;const n=doc.numPages;
+        for(let i=1;i<=n;i++){ok.textContent=`Page ${i} / ${n}…`;pr.firstChild.style.width=(i-1)/n*90+'%';
+          const pg=await doc.getPage(i),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:300/v0.width});const cv=document.createElement('canvas');cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);
+          await pg.render({canvasContext:cx,viewport:vp}).promise;pg.cleanup();const th=await new Promise(r=>cv.toBlob(r,'image/jpeg',.75));files.push({path:`${P}c/${pid(key,i)}t.bin`,bytes:await enc(K,await th.arrayBuffer())})}
+        ok.textContent='Envoi en ligne…';files.push({path:`${P}f/${key}.bin`,bytes:await enc(K,bytes)});await commitFiles(files,'PDF : '+title);pr.firstChild.style.width='100%';
+        (S.pdfs??={})[key]={o:0,n};(S.docs??=[]).push({key,title,bt:GRPS.find(g=>g[0]===grp)[1],grp,n,prof:prof||undefined});applyDocs();scheduleSave('d');
+        close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`)
+      }catch(e){console.error(e);ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}};
+    r.append(c,ok);b.append(r)})}
+function docMenu(s){modal(b=>{b.innerHTML=`<h3>Document</h3><label>Titre<input id="pt" value="${esc(s.title)}"></label>`;
+  const r=h('div','row'),d=h('button','danger','Supprimer ce document'),c=h('button','','Annuler'),ok=h('button','on','Enregistrer');let armed=false;
+  d.onclick=()=>{if(!armed){armed=true;d.textContent='Confirmer : supprimer définitivement';return}S.docs=S.docs.filter(x=>x.key!==s.key);delete S.pdfs[s.key];applyDocs();scheduleSave('d');close();render();toast('Document supprimé');
+    const P=s.prof?'t/':'';commitFiles([...s.pages.map(n=>({path:`${P}c/${pid(s.key,n)}t.bin`,del:1})),{path:`${P}f/${s.key}.bin`,del:1}],'Suppression : '+s.title).catch(()=>{})};
+  c.onclick=close;ok.onclick=()=>{const d0=S.docs.find(x=>x.key===s.key);if(d0)d0.title=b.querySelector('#pt').value.trim()||d0.title;applyDocs();scheduleSave('d');close();render()};
+  r.append(d,c,ok);b.append(r)})}
+async function commitFiles(files,msg){const tree=[];for(const f of files)tree.push(f.del?{path:f.path,mode:'100644',type:'blob',sha:null}:{path:f.path,mode:'100644',type:'blob',sha:(await ghGit('blobs',{method:'POST',body:JSON.stringify({content:bu(f.bytes),encoding:'base64'})})).sha});
+  for(let t=0;t<4;t++){const ref=await ghGit('ref/heads/main'),base=ref.object.sha,cm0=await ghGit('commits/'+base);
+    const tr=await ghGit('trees',{method:'POST',body:JSON.stringify({base_tree:cm0.tree.sha,tree})});const cm=await ghGit('commits',{method:'POST',body:JSON.stringify({message:msg,tree:tr.sha,parents:[base]})});
+    try{await ghGit('refs/heads/main',{method:'PATCH',body:JSON.stringify({sha:cm.sha})});return}catch(e){if(e?.status!==422)throw e}}throw{code:'http',status:422}}
 /* gros fichier : API « git » de GitHub (jusqu'à 100 Mo), au lieu de l'API « contents » */
 async function ghGit(path,opt={}){const tok=LS.get('cf_tok');if(!tok)throw{code:'token'};const r=await fetch(`https://api.github.com/repos/${REPO}/git/${path}`,{...opt,headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}});if(r.status===401||r.status===403)throw{code:'token'};if(!r.ok)throw{code:'http',status:r.status};return r.json()}
 async function putBig(path,bytes,msg){const blob=await ghGit('blobs',{method:'POST',body:JSON.stringify({content:bu(bytes),encoding:'base64'})});
@@ -773,7 +814,7 @@ function period(){if(S.meta.mode==='month'){const ym=new Intl.DateTimeFormat('en
 function nextMonth(ym){let[y,m]=ym.split('-').map(Number);m++;if(m>12){m=1;y++}return y+'-'+String(m).padStart(2,'0')}
 async function enter(K,T){
   S.K=await aes(K);if(T){S.T=await aes(T);S.teacher=true}
-  const st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)));S.ann=st.ann||{};S.copies=st.copies||[];S.pdfs=st.pdfs||{};
+  const st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)));S.ann=st.ann||{};S.copies=st.copies||[];S.pdfs=st.pdfs||{};S.docs=st.docs||[];applyDocs();
   if(S.teacher){const t=JSON.parse(new TextDecoder().decode(await loadBin('t/state.bin',true)));S.guides=t.guides||{};S.gann=t.gann||{}}
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();
