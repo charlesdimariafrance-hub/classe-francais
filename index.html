@@ -216,9 +216,25 @@ async function wrap(pw,data){const salt=crypto.getRandomValues(new Uint8Array(16
 const keyFor=p=>p.startsWith('t/')?S.T:S.K;
 async function loadBin(p,fresh){const r=await fetch(p+(fresh?'?t='+Date.now():''),fresh?{cache:'no-store'}:{});if(!r.ok)throw new Error('absent');return dec(keyFor(p),await r.arrayBuffer())}
 const URLS=new Map();
-function blobUrl(p,type){if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
+/* Pages nettes : quand le vrai PDF du livre est en ligne (f/cos.bin, f/mae.bin), chaque page est dessinée
+   depuis ce PDF à la taille exacte de l'écran, et redessinée quand on zoome (comme dans Lettres). Sinon : image habituelle. */
+function bookSrc(c){const P=(S.pdfs||{})[c.s.book];return P&&Number.isInteger(c.n)&&c.n+(P.o||0)>=1&&c.n+(P.o||0)<=P.n?`pdf:${c.s.book}:${c.n+(P.o||0)}:${c.id}`:`c/${c.id}.bin`}
+const PDFS=new Map();
+function pdfDoc(book){if(!PDFS.has(book))PDFS.set(book,(async()=>{const b=await loadBin('f/'+book+'.bin');const lib=await loadPdfJs();return lib.getDocument({data:new Uint8Array(b)}).promise})().catch(e=>{PDFS.delete(book);throw e}));return PDFS.get(book)}
+function wantW(){const m=$('#main'),base=Math.min(880,(m&&m.clientWidth?m.clientWidth:innerWidth)-12),vv=(window.visualViewport&&visualViewport.scale)||1;return Math.max(400,Math.min(6000,Math.round(base*S.zoom*vv*(devicePixelRatio||1))))}
+async function renderPdfPage(book,n,w){const doc=await pdfDoc(book);const pg=await doc.getPage(n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>36e6)sc=Math.sqrt(36e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
+  const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
+  await pg.render({canvasContext:cx,viewport:vp}).promise;pg.cleanup();const bl=await new Promise(r=>c.toBlob(r,'image/png'));c.width=c.height=0;return URL.createObjectURL(bl)}
+const PDFU=[];
+function pdfUrl(p){const[,book,n,id]=p.split(':');const w=wantW(),k=p+'@'+w;if(!URLS.has(k)){URLS.set(k,renderPdfPage(book,+n,w).catch(e=>{URLS.delete(k);return blobUrl(`c/${id}.bin`)}));PDFU.push(k);
+  while(PDFU.length>14){const o=PDFU.shift();const pr=URLS.get(o);URLS.delete(o);pr&&pr.then(u=>{if(!document.querySelector(`img[src="${u}"]`))URL.revokeObjectURL(u)}).catch(()=>{})}}return URLS.get(k)}
+let rzT=null;function rerenderPages(){clearTimeout(rzT);rzT=setTimeout(()=>document.querySelectorAll('img[data-b^="pdf:"]').forEach(el=>pdfUrl(el.dataset.b).then(u=>{if(el.src!==u)el.src=u}).catch(()=>{})),350)}
+addEventListener('resize',rerenderPages);if(window.visualViewport)visualViewport.addEventListener('resize',rerenderPages);
+/* Pincement du pavé tactile ou Ctrl + molette sur la page : zoom du site (la page est redessinée, nette) */
+addEventListener('wheel',e=>{if(!e.ctrlKey||!e.target.closest||!e.target.closest('#main,#ov')||!document.querySelector('.sheet'))return;e.preventDefault();setZoom(S.zoom*Math.exp(-e.deltaY*.01),e.clientX,e.clientY)},{passive:false});
+function blobUrl(p,type){if(p.startsWith('pdf:'))return pdfUrl(p);if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
 /* Un fichier tout juste envoyé met 1 à 2 minutes à être en ligne : on réessaie tout seul */
-function retryLater(el){const n=+(el.dataset.try||0);if(n>=8)return;el.dataset.try=n+1;setTimeout(()=>{if(!el.isConnected)return;const p=el.dataset.b;loadBin(p,true).then(b=>{const u=URL.createObjectURL(new Blob([b],{type:el.dataset.mt||'image/jpeg'}));URLS.set(p,Promise.resolve(u));el.src=u}).catch(()=>retryLater(el))},20000)}
+function retryLater(el){const n=+(el.dataset.try||0);if(n>=8)return;if(el.dataset.b.startsWith('pdf:')){el.dataset.try=n+1;setTimeout(()=>{if(el.isConnected)pdfUrl(el.dataset.b).then(u=>el.src=u).catch(()=>{})},20000);return}el.dataset.try=n+1;setTimeout(()=>{if(!el.isConnected)return;const p=el.dataset.b;loadBin(p,true).then(b=>{const u=URL.createObjectURL(new Blob([b],{type:el.dataset.mt||'image/jpeg'}));URLS.set(p,Promise.resolve(u));el.src=u}).catch(()=>retryLater(el))},20000)}
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const el=e.target;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))}),{rootMargin:'300px'});
 function hydrate(root){root.querySelectorAll('[data-b]:not([src])').forEach(e=>io.observe(e))}
 const bpath=(id,teacher)=>(teacher?'t/b/':'d/b/')+id+'.bin';
@@ -238,7 +254,7 @@ function scheduleSave(which){DIRTY.add(which);status('Enregistrement…');clearT
 function flush(){flushing=flushing.then(async()=>{
   const todo=[...DIRTY];DIRTY.clear();
   try{for(const w of todo){
-    if(w==='d')await putFile('d/state.bin',await enc(S.K,new TextEncoder().encode(JSON.stringify({ann:S.ann,copies:S.copies}))),'Annotations et devoirs');
+    if(w==='d')await putFile('d/state.bin',await enc(S.K,new TextEncoder().encode(JSON.stringify({ann:S.ann,copies:S.copies,pdfs:S.pdfs||{}}))),'Annotations et devoirs');
     else await putFile('t/state.bin',await enc(S.T,new TextEncoder().encode(JSON.stringify({guides:S.guides,gann:S.gann}))),'Préparation');
   }status('Enregistré ✓')}
   catch(e){todo.forEach(w=>DIRTY.add(w));status('Non enregistré');if(e?.code==='token')askToken(()=>flush());else toast('L’enregistrement a échoué. Vérifie ta connexion, je réessaierai à la prochaine modification.')}
@@ -262,7 +278,7 @@ function mediaHTML(it,teacher){const k=mediaKind(it);if(!it.a)return'';const p=b
 
 /* ---------- Zoom (téléphone et ordinateur) ---------- */
 S.zoom=Math.min(4,Math.max(1,+LS.get('cf_z')||1));
-function applyZoom(){document.documentElement.style.setProperty('--z',S.zoom);document.body.classList.toggle('zoomed',S.zoom>1.001);document.querySelectorAll('.zlab').forEach(e=>e.textContent=Math.round(S.zoom*100)+' %')}
+function applyZoom(){document.documentElement.style.setProperty('--z',S.zoom);document.body.classList.toggle('zoomed',S.zoom>1.001);document.querySelectorAll('.zlab').forEach(e=>e.textContent=Math.round(S.zoom*100)+' %');rerenderPages()}
 function setZoom(z,cx,cy){
   z=Math.min(4,Math.max(1,z));if(Math.abs(z-1)<.04)z=1;const old=S.zoom;if(Math.abs(z-old)<.001)return;
   const sc=$('#ov').hidden?$('#main'):$('#ov'),r=sc.getBoundingClientRect();
@@ -601,11 +617,11 @@ function renderLivre(m){
   const linked=S.copies.filter(x=>x.page===c.id);
   if(linked.length){const l=h('button','pill',`${linked.length} devoir${linked.length>1?'s':''} corrigé${linked.length>1?'s':''} sur cette page →`);l.onclick=()=>openCopy(linked[0]);stg.append(l)}
   const rm=h('div','remarks');rm.id='remarks';rm.hidden=true;stg.append(rm);
-  bookSheet=sheet(`c/${c.id}.bin`,bookStore(c.id));stg.append(bookSheet);
+  bookSheet=sheet(bookSrc(c),bookStore(c.id));stg.append(bookSheet);
   const pins=h('div','cmk');bookSheet.append(pins);bookSheet._marks=pins;
   m.append(stg);
   const L=h('button','side','‹'),Rr=h('button','side','›');L.style.left=innerWidth>860?'316px':'8px';Rr.style.right='max(70px,env(safe-area-inset-right,0px))';L.onclick=()=>go(S.i-1);Rr.onclick=()=>go(S.i+1);L.ariaLabel='Page précédente';Rr.ariaLabel='Page suivante';m.append(L,Rr);
-  if(SEQ[S.i+1])blobUrl(`c/${SEQ[S.i+1].id}.bin`).catch(()=>{});
+  if(SEQ[S.i+1])blobUrl(bookSrc(SEQ[S.i+1])).catch(()=>{});
 }
 function curDossier(){const s=cur().s;return s.annex?SECTIONS[0]:s}
 function dossierPicker(){
@@ -703,15 +719,45 @@ async function settings(){
   const msg=c?`Bonjour ! Voici le code du cours de français, valable jusqu’au ${fmtD(last)} inclus : ${c.code}\nLe site : ${url}`:'';
   modal(b=>{
     b.innerHTML=`<h3>Code de la classe</h3>`+(c?`<div class="bigcode">${c.code}</div><p class="hint">Valable du ${fmtD(c.from)} au ${fmtD(last)} inclus. Il change automatiquement à la date indiquée : l’ancien code ne marche plus.</p>${nx?`<p class="hint">Prochain code (à partir du ${fmtD(nx.from)}) : <b>${nx.code}</b></p>`:''}<label>Message pour WhatsApp<textarea id="wm" rows="3" readonly>${esc(msg)}</textarea></label>`:'<p>L’accès des élèves est terminé (fin janvier 2027).</p>')+
+      `<h3 style="margin-top:8px">Pages nettes</h3><p class="hint">Envoie le PDF original de chaque livre : les pages seront dessinées depuis ce PDF, aussi nettes que dans ton lecteur PDF, même en zoomant. Il est chiffré comme le reste.</p><div id="pdfbk"></div>`+
       `<h3 style="margin-top:8px">Clé GitHub</h3><p class="hint">${LS.get('cf_tok')?'Une clé est enregistrée dans ce navigateur.':'Aucune clé : tes modifications ne peuvent pas être enregistrées.'}</p>`+
       `<h3 style="margin-top:8px">Mot de passe professeur</h3><label>Nouveau mot de passe (8 caractères minimum)<input id="np" type="password" autocomplete="new-password"></label>`;
     const r=h('div','row l');
     if(c){const cp=h('button','on','Copier le message');cp.onclick=async()=>{try{await navigator.clipboard.writeText(msg);toast('Message copié')}catch(e){$('#wm').select()}};r.append(cp)}
     const tk=h('button','',LS.get('cf_tok')?'Changer la clé':'Ajouter la clé');tk.onclick=()=>askToken();
     const pw=h('button','','Changer le mot de passe');pw.onclick=async()=>{const v=$('#np').value;if(v.length<8)return toast('8 caractères minimum.');try{const raw=new TextEncoder().encode(JSON.stringify({K:bu(await crypto.subtle.exportKey('raw',S.K)),T:bu(await crypto.subtle.exportKey('raw',S.T))}));await putFile('keys/teacher.json',new TextEncoder().encode(JSON.stringify(await wrap(v,raw))),'Nouveau mot de passe');toast('Mot de passe changé (actif dans une minute environ).');$('#np').value=''}catch(e){if(e?.code==='token')askToken();else toast('Le changement a échoué.')}};
-    const x=h('button','','Fermer');x.onclick=close;r.append(tk,pw,x);b.append(r)
+    const x=h('button','','Fermer');x.onclick=close;r.append(tk,pw,x);b.append(r);bookPdfUI(b.querySelector('#pdfbk'))
   })
 }
+
+/* Envoi du PDF original d'un livre (professeur) */
+const BOOKS=[...new Map(SECTIONS.map(s=>[s.book,s.bt])).entries()];
+function bookPdfUI(box){box.innerHTML='';for(const[book,bt]of BOOKS){const P=(S.pdfs||{})[book];const row=h('div','row l');row.style.alignItems='center';
+  const lab=h('span','',`<b>${esc(bt)}</b> : ${P?'pages nettes ✓':'images actuelles'}`);const inp=h('input');inp.type='file';inp.accept='application/pdf,.pdf';inp.hidden=true;
+  const bt2=h('button','',P?'Remplacer le PDF':'Choisir le PDF');bt2.onclick=()=>inp.click();inp.onchange=()=>inp.files[0]&&sendBookPdf(book,inp.files[0],lab,bt2).then(ok=>ok&&bookPdfUI(box));row.append(lab,bt2,inp);box.append(row)}}
+async function thumbGray(url){const im=new Image();im.src=url;await im.decode();const c=document.createElement('canvas');c.width=40;c.height=56;const x=c.getContext('2d');x.drawImage(im,0,0,40,56);const d=x.getImageData(0,0,40,56).data,g=new Float32Array(40*56);for(let i=0;i<g.length;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;return g}
+async function sendBookPdf(book,f,lab,btn){
+  if(!LS.get('cf_tok'))return askToken();if(f.size>90*1048576)return toast('PDF trop lourd (90 Mo maximum) : envoie seulement les pages du livre utilisées.');
+  btn.disabled=true;const say=t=>lab.innerHTML=`<b>${esc(BOOKS.find(b=>b[0]===book)[1])}</b> : ${t}`;
+  try{say('lecture du PDF…');const bytes=await f.arrayBuffer();const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(bytes.slice(0))}).promise;const N=doc.numPages;
+    // retrouver quelle page du PDF correspond à la page 1, 2, 3… du site, en comparant avec les images actuelles
+    say('comparaison avec les pages du site…');const nums=SEQ.filter(x=>x.s.book===book&&Number.isInteger(x.n)).map(x=>x.n);const probe=[nums[0],nums[Math.floor(nums.length/2)],nums[nums.length-1]];
+    const site={};for(const n of probe)site[n]=await thumbGray(await blobUrl(`c/${pid(book,n)}t.bin`));
+    const cache={};const pdfG=async n=>cache[n]??=(async()=>{const pg=await doc.getPage(n),v=pg.getViewport({scale:1}),vp=pg.getViewport({scale:80/v.width});const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:cx,viewport:vp}).promise;return thumbGray(c.toDataURL())})();
+    let best=null;for(let o=-Math.min(nums[0]-1,40);o<=Math.min(40,N-nums[0]);o++){let sum=0,ok=true;for(const n of probe){const k=n+o;if(k<1||k>N){ok=false;break}const a=site[n],b=await pdfG(k);let d=0;for(let i=0;i<a.length;i++)d+=Math.abs(a[i]-b[i]);sum+=d/a.length}if(ok&&(!best||sum<best.d))best={o,d:sum/probe.length}}
+    if(!best||best.d>40){say('ce PDF ne correspond pas aux pages du site.');toast('Ce PDF ne ressemble pas aux pages de ce livre sur le site : rien n’a été changé.');btn.disabled=false;return}
+    say('chiffrement et envoi en ligne… (une minute ou deux)');await putBig('f/'+book+'.bin',await enc(S.K,bytes),'Pages nettes : '+book);
+    PDFS.delete(book);(S.pdfs??={})[book]={o:best.o,n:N};scheduleSave('d');await flushing;say('pages nettes ✓');toast('PDF envoyé : les pages seront nettes dans une à deux minutes.');render();return true
+  }catch(e){console.error(e);btn.disabled=false;say('échec');if(e?.code==='token')askToken();else toast(e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
+}
+/* gros fichier : API « git » de GitHub (jusqu'à 100 Mo), au lieu de l'API « contents » */
+async function ghGit(path,opt={}){const tok=LS.get('cf_tok');if(!tok)throw{code:'token'};const r=await fetch(`https://api.github.com/repos/${REPO}/git/${path}`,{...opt,headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json',...(opt.body?{'Content-Type':'application/json'}:{})}});if(r.status===401||r.status===403)throw{code:'token'};if(!r.ok)throw{code:'http',status:r.status};return r.json()}
+async function putBig(path,bytes,msg){const blob=await ghGit('blobs',{method:'POST',body:JSON.stringify({content:bu(bytes),encoding:'base64'})});
+  for(let t=0;t<4;t++){const ref=await ghGit('ref/heads/main'),base=ref.object.sha,cm0=await ghGit('commits/'+base);
+    const tree=await ghGit('trees',{method:'POST',body:JSON.stringify({base_tree:cm0.tree.sha,tree:[{path,mode:'100644',type:'blob',sha:blob.sha}]})});
+    const cm=await ghGit('commits',{method:'POST',body:JSON.stringify({message:msg,tree:tree.sha,parents:[base]})});
+    try{await ghGit('refs/heads/main',{method:'PATCH',body:JSON.stringify({sha:cm.sha})});return}catch(e){if(e?.status!==422)throw e}}
+  throw{code:'http',status:422}}
 
 /* ---------- Rendu ---------- */
 function render(){
@@ -727,7 +773,7 @@ function period(){if(S.meta.mode==='month'){const ym=new Intl.DateTimeFormat('en
 function nextMonth(ym){let[y,m]=ym.split('-').map(Number);m++;if(m>12){m=1;y++}return y+'-'+String(m).padStart(2,'0')}
 async function enter(K,T){
   S.K=await aes(K);if(T){S.T=await aes(T);S.teacher=true}
-  const st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)));S.ann=st.ann||{};S.copies=st.copies||[];
+  const st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)));S.ann=st.ann||{};S.copies=st.copies||[];S.pdfs=st.pdfs||{};
   if(S.teacher){const t=JSON.parse(new TextDecoder().decode(await loadBin('t/state.bin',true)));S.guides=t.guides||{};S.gann=t.gann||{}}
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();
