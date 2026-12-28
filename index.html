@@ -774,11 +774,11 @@ const fmtD=d=>new Date(d).toLocaleDateString('fr-FR',{weekday:'long',day:'numeri
 async function settings(){
   let codes=[];try{codes=JSON.parse(new TextDecoder().decode(await loadBin('t/codes.bin',true)))}catch(e){}
   const n=period(),c=codes[n],nx=codes[n+1];
-  const last=c?new Date(new Date(c.to)-60000):null;
+  const last=c?new Date(new Date(S.meta.end&&n===S.meta.periods-1?S.meta.end+'-01T00:00:00-03:00':c.to)-60000):null;
   const url=location.origin+location.pathname;
   const msg=c?`Bonjour ! Voici le code du cours de français, valable jusqu’au ${fmtD(last)} inclus : ${c.code}\nLe site : ${url}`:'';
   modal(b=>{
-    b.innerHTML=`<h3>Code de la classe</h3>`+(c?`<div class="bigcode">${c.code}</div><p class="hint">Valable du ${fmtD(c.from)} au ${fmtD(last)} inclus. Il change automatiquement à la date indiquée : l’ancien code ne marche plus.</p>${nx?`<p class="hint">Prochain code (à partir du ${fmtD(nx.from)}) : <b>${nx.code}</b></p>`:''}<label>Message pour WhatsApp<textarea id="wm" rows="3" readonly>${esc(msg)}</textarea></label>`:'<p>L’accès des élèves est terminé (fin janvier 2027).</p>')+
+    b.innerHTML=`<h3>Code de la classe</h3>`+(c?`<div class="bigcode">${c.code}</div><p class="hint">Valable du ${fmtD(c.from)} au ${fmtD(last)} inclus. Il change automatiquement à la date indiquée : l’ancien code ne marche plus.</p>${nx?`<p class="hint">Prochain code (à partir du ${fmtD(nx.from)}) : <b>${nx.code}</b></p>`:''}<label>Message pour WhatsApp<textarea id="wm" rows="3" readonly>${esc(msg)}</textarea></label>`:'<p>L’accès des élèves est terminé.</p>')+
       `<h3 style="margin-top:8px">Pages nettes</h3><p class="hint">Envoie le PDF original de chaque livre : les pages seront dessinées depuis ce PDF, aussi nettes que dans ton lecteur PDF, même en zoomant. Il est chiffré comme le reste.</p><div id="pdfbk"></div>`+
       `<h3 style="margin-top:8px">Clé GitHub</h3><p class="hint">${LS.get('cf_tok')?'Une clé est enregistrée dans ce navigateur.':'Aucune clé : tes modifications ne peuvent pas être enregistrées.'}</p>`+
       `<h3 style="margin-top:8px">Mot de passe professeur</h3><label>Nouveau mot de passe (8 caractères minimum)<input id="np" type="password" autocomplete="new-password"></label>`;
@@ -859,7 +859,7 @@ function render(){
 $('#menuBtn').onclick=()=>menu(!$('#side').classList.contains('open'));
 
 /* ---------- Entrée ---------- */
-function period(){if(S.meta.mode==='month'){const ym=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7);let n=-1;S.meta.starts.forEach((x,i)=>{if(x<=ym)n=i});return n<0?-1:(ym>=nextMonth(S.meta.starts[S.meta.starts.length-1])&&n===S.meta.starts.length-1?S.meta.periods:n)}return Math.floor((Date.now()-new Date(S.meta.start))/(S.meta.days*864e5))}
+function period(){if(S.meta.mode==='month'){const ym=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7);let n=-1;S.meta.starts.forEach((x,i)=>{if(x<=ym)n=i});return n<0?-1:(ym>=(S.meta.end||nextMonth(S.meta.starts[S.meta.starts.length-1]))&&n===S.meta.starts.length-1?S.meta.periods:n)}return Math.floor((Date.now()-new Date(S.meta.start))/(S.meta.days*864e5))}
 function nextMonth(ym){let[y,m]=ym.split('-').map(Number);m++;if(m>12){m=1;y++}return y+'-'+String(m).padStart(2,'0')}
 async function enter(K,T){
   S.K=await aes(K);if(T){S.T=await aes(T);S.teacher=true}
