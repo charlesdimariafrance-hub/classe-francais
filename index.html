@@ -784,11 +784,16 @@ async function settings(){
     b.innerHTML=`<h3>Code de la classe</h3>`+(c?`<div class="bigcode">${c.code}</div><p class="hint">Valable du ${fmtD(c.from)} au ${fmtD(last)} inclus. Il change automatiquement à la date indiquée : l’ancien code ne marche plus.</p>${nx?`<p class="hint">Prochain code (à partir du ${fmtD(nx.from)}) : <b>${nx.code}</b></p>`:''}<label>Message pour WhatsApp<textarea id="wm" rows="3" readonly>${esc(msg)}</textarea></label>`:'<p>L’accès des élèves est terminé.</p>')+
       `<h3 style="margin-top:8px">Pages nettes</h3><p class="hint">Envoie le PDF original de chaque livre : les pages seront dessinées depuis ce PDF, aussi nettes que dans ton lecteur PDF, même en zoomant. Il est chiffré comme le reste.</p><div id="pdfbk"></div>`+
       `<h3 style="margin-top:8px">Clé GitHub</h3><p class="hint">${LS.get('cf_tok')?'Une clé est enregistrée dans ce navigateur.':'Aucune clé : tes modifications ne peuvent pas être enregistrées.'}</p>`+
-      `<h3 style="margin-top:8px">Mot de passe professeur</h3><label>Nouveau mot de passe (8 caractères minimum)<input id="np" type="password" autocomplete="new-password"></label>`;
+      `<h3 style="margin-top:8px">Mot de passe professeur</h3><label>Nouveau mot de passe (8 caractères minimum)<input id="np" type="password" autocomplete="new-password"></label><p id="npmsg" role="status" style="margin:0;font-weight:700" hidden></p>`;
     const r=h('div','row l');
     if(c){const cp=h('button','on','Copier le message');cp.onclick=async()=>{try{await navigator.clipboard.writeText(msg);toast('Message copié')}catch(e){$('#wm').select()}};r.append(cp)}
     const tk=h('button','',LS.get('cf_tok')?'Changer la clé':'Ajouter la clé');tk.onclick=()=>askToken();
-    const pw=h('button','','Changer le mot de passe');pw.onclick=async()=>{const v=$('#np').value;if(v.length<8)return toast('8 caractères minimum.');try{const raw=new TextEncoder().encode(JSON.stringify({K:bu(await crypto.subtle.exportKey('raw',S.K)),T:bu(await crypto.subtle.exportKey('raw',S.T))}));await putFile('keys/teacher.json',new TextEncoder().encode(JSON.stringify(await wrap(v,raw))),'Nouveau mot de passe');toast('Mot de passe changé (actif dans une minute environ).');$('#np').value=''}catch(e){if(e?.code==='token')askToken();else toast('Le changement a échoué.')}};
+    const pw=h('button','','Changer le mot de passe');const say=(t,ok)=>{const e=b.querySelector('#npmsg');e.hidden=false;e.textContent=t;e.style.color=ok?'var(--fix)':ok===false?'#b42318':''};
+    pw.onclick=async()=>{const v=b.querySelector('#np').value.trim();if(v.length<8)return say('Il faut 8 caractères minimum.',false);
+      pw.disabled=true;say('Changement en cours…');
+      try{await putFile('keys/teacher.json',new TextEncoder().encode(JSON.stringify(await wrap(v,new TextEncoder().encode(JSON.stringify(S.raw))))),'Nouveau mot de passe');b.querySelector('#np').value='';say('✓ C’est fait : ton mot de passe est changé. Il marche dans une à deux minutes.',true)}
+      catch(e){if(e?.code==='token'){say('Pas encore changé : la clé GitHub manque ou n’est pas bonne. Colle la clé du dépôt classe-francais, puis clique de nouveau sur « Changer le mot de passe ».',false);askToken()}else say('Ça n’a pas marché. Ton ancien mot de passe reste valable. Vérifie ta connexion et réessaie.',false)}
+      pw.disabled=false};
     const x=h('button','','Fermer');x.onclick=close;r.append(tk,pw,x);b.append(r);bookPdfUI(b.querySelector('#pdfbk'))
   })
 }
@@ -865,7 +870,7 @@ $('#menuBtn').onclick=()=>menu(!$('#side').classList.contains('open'));
 function period(){if(S.meta.mode==='month'){const ym=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7);let n=-1;S.meta.starts.forEach((x,i)=>{if(x<=ym)n=i});return n<0?-1:(ym>=(S.meta.end||nextMonth(S.meta.starts[S.meta.starts.length-1]))&&n===S.meta.starts.length-1?S.meta.periods:n)}return Math.floor((Date.now()-new Date(S.meta.start))/(S.meta.days*864e5))}
 function nextMonth(ym){let[y,m]=ym.split('-').map(Number);m++;if(m>12){m=1;y++}return y+'-'+String(m).padStart(2,'0')}
 async function enter(K,T){
-  S.K=await aes(K);if(T){S.T=await aes(T);S.teacher=true}
+  S.K=await aes(K);if(T){S.T=await aes(T);S.teacher=true;S.raw={K:bu(K),T:bu(T)}}
   const st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)));S.ann=st.ann||{};S.copies=st.copies||[];S.pdfs=st.pdfs||{};S.docs=st.docs||[];S.vac=st.vac||VAC0;applyDocs();
   if(S.teacher){const t=JSON.parse(new TextDecoder().decode(await loadBin('t/state.bin',true)));S.guides=t.guides||{};S.gann=t.gann||{}}
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
